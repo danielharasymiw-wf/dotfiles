@@ -1,3 +1,13 @@
+-- First installed JDK 21 (sdkman or a macOS JDK), so the config works on any machine.
+local jdk21
+for _, pat in ipairs({
+  "/usr/local/sdkman/candidates/java/21*",
+  "~/.sdkman/candidates/java/21*",
+  "/Library/Java/JavaVirtualMachines/*21*/Contents/Home",
+}) do
+  jdk21 = jdk21 or vim.fn.glob(vim.fn.expand(pat), false, true)[1]
+end
+
 return {
   -- Disable nvim-jdtls from LazyVim extras since nvim-java replaces it
   { "mfussenegger/nvim-jdtls", enabled = false },
@@ -12,12 +22,7 @@ return {
               settings = {
                 java = {
                   configuration = {
-                    runtimes = {
-                      {
-                        name = "JavaSE-21",
-                        path = "/usr/local/sdkman/candidates/java/21-amzn",
-                      },
-                    },
+                    runtimes = jdk21 and { { name = "JavaSE-21", path = jdk21 } } or nil,
                   },
                 },
               },

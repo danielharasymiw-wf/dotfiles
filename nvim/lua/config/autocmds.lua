@@ -34,15 +34,3 @@ vim.api.nvim_create_autocmd("FileChangedShellPost", {
   end,
   desc = "Notify when file is reloaded due to external change",
 })
-
--- set up LSP diagnostic signs (vim.fn.sign_define removed in Neovim 0.12)
-vim.diagnostic.config({
-  signs = {
-    text = {
-      [vim.diagnostic.severity.ERROR] = "\xef\x81\x97",
-      [vim.diagnostic.severity.WARN] = "\xef\x81\xb1",
-      [vim.diagnostic.severity.HINT] = "\xef\xa0\xb5",
-      [vim.diagnostic.severity.INFO] = "\xef\x81\x9a",
-    },
-  },
-})
