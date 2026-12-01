@@ -37,3 +37,12 @@ keybind = cmd+shift+d=text:\x13\x22
 
 # New windows open into tmux (attach if projects are open, else pick one)
 command = @HOME@/.local/bin/tp-start
+
+# Look: one Catppuccin Mocha surface across Ghostty, tmux, the sidebar and nvim
+theme = Catppuccin Mocha
+macos-titlebar-style = hidden
+window-padding-x = 6
+window-padding-y = 6
+window-padding-balance = true
+window-padding-color = extend
+adjust-cell-height = 10%

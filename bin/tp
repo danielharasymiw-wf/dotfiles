@@ -10,7 +10,7 @@ if [ "$new" = 1 ]; then
 fi
 if ! tmux has-session -t "=$name" 2>/dev/null; then
   tmux new-session -d -s "$name" -n claude -c "$dir" claude
-  tmux new-window -t "$name:" -n nvim -c "$dir" nvim
+  tmux new-window -t "$name:" -n nvim -c "$dir" "nvim ."
   tmux new-window -t "$name:" -n shell -c "$dir"
   tmux select-window -t "$name:claude"
 fi

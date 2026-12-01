@@ -8,6 +8,7 @@ the newly shown sidebar redraw at once.
 Usage: tp-sidebar [--once]
 """
 import os
+import re
 import select
 import shutil
 import signal
@@ -78,6 +79,12 @@ def branch_of(path):
     return ""
 
 
+def same_name(folder, session):
+    """True if tp named the session after this folder (name, or name-2, name-3...)."""
+    base = folder.replace(".", "_").replace(" ", "_")
+    return session == base or re.fullmatch(re.escape(base) + r"-\d+", session) is not None
+
+
 def is_claude_title(title):
     return title[:1] == "✳" or "⠀" <= title[:1] <= "⣿"
 
@@ -124,9 +131,10 @@ def render(me, width, height=0):
         out.append(f"{lead}{style}{body}{pad}{RESET}")
         owners.append(owner[0])
 
+    out.append("")
     out.append(f"{MAUVE}{BOLD} PROJECTS{RESET}")
     out.append(f"{DIM} {'─' * (width - 2)}{RESET}")
-    owners.extend(["-", "-"])
+    owners.extend(["-", "-", "-"])
 
     for n, (s, info) in enumerate(sessions().items(), 1):
         cur = s == me
@@ -157,11 +165,18 @@ def render(me, width, height=0):
         task = title[1:].replace("Claude Code", "").strip(" ·-") if is_claude_title(title) else ""
         if task:
             row(f"    {task}", SUB if cur else DIM, cur)
-        row(f"    {branch + ' · ' if branch else ''}{os.path.basename(path)}", DIM, cur)
+        # The folder only when it adds something: not the project or branch name.
+        folder = os.path.basename(path)
+        if same_name(folder, s) or folder == branch:
+            folder = ""
+        where = " · ".join(x for x in (branch, folder) if x)
+        if where:
+            row(f"    {where}", DIM, cur)
 
-        # Window strip: the session's active window is bracketed.
-        names = [f"[{name}]" if active else name for name, active, _ in info["windows"]]
-        row("    " + "  ".join(names), BLUE if cur else DIM, cur)
+        # Window strip for other projects; the status bar lists the current one's.
+        if not cur:
+            names = [f"[{name}]" if active else name for name, active, _ in info["windows"]]
+            row("    " + "  ".join(names), DIM, cur)
         out.append("")
         owners.append("-")
         owner[0] = "-"

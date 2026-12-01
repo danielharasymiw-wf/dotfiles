@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Sets up tmux + Ghostty with the project sidebar on a Mac. Safe to re-run:
-# existing files are backed up once as <name>.bak before being replaced.
+# existing files are moved to <name>.bak (or <name>.bak-<time> if that is taken)
+# before being replaced by symlinks into this repo.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
-backup() { [ -e "$1" ] && [ ! -L "$1" ] && [ ! -e "$1.bak" ] && mv "$1" "$1.bak" || true; }
+backup() {
+  [ -e "$1" ] && [ ! -L "$1" ] || return 0
+  local b="$1.bak"; [ -e "$b" ] && b="$1.bak-$(date +%Y%m%d%H%M%S)"
+  mv "$1" "$b"
+}
 
 echo "==> Homebrew packages"
 command -v brew >/dev/null || { echo "Install Homebrew first: https://brew.sh"; exit 1; }

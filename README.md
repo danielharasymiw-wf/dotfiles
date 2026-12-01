@@ -17,11 +17,10 @@ Then quit and reopen Ghostty. Re-running the installer is safe.
 |---|---|
 | Cmd-1…9 | Nth project (sidebar order) |
 | Cmd-Shift-[ / ] | previous / next window |
-| Cmd-N | open a project (fuzzy picker) |
+| Cmd-N | open a project, or another copy of an open one (fuzzy picker) |
 | Cmd-Shift-W | close the project (asks first) |
 | Cmd-T / Cmd-W | new / close window |
 | Cmd-D / Cmd-Shift-D | split right / down |
-| Ctrl-s O | open another copy of a project |
 | Ctrl-s B | hide / show the sidebar in this window |
 | Ctrl-s Ctrl-r | restore projects after a reboot |
 
