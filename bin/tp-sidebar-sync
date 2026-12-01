@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Run after a pane is resized: if it was a sidebar, remember its width and
+# give every other sidebar the same one, so you resize once for all windows.
+[ "$(tmux display -p '#{@sidebar}')" = 1 ] || exit 0
+w=$(tmux display -p '#{pane_width}')
+[ "$w" = "$(tp-sidebar-width)" ] && exit 0
+tmux set-option -g @sidebar_width "$w"
+tmux list-panes -a -F '#{pane_id} #{@sidebar} #{pane_width}' | while read -r id sb pw; do
+  [ "$sb" = 1 ] && [ "$pw" != "$w" ] && tmux resize-pane -t "$id" -x "$w"
+done

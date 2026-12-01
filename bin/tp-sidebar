@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Project sidebar: one card per tmux session, refreshed every second.
+
+Usage: tp-sidebar [--once]
+"""
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+
+def fg(h):
+    return "\033[38;2;%d;%d;%dm" % tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def bg(h):
+    return "\033[48;2;%d;%d;%dm" % tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+
+
+# Catppuccin Mocha
+TEXT, SUB, DIM = fg("#cdd6f4"), fg("#a6adc8"), fg("#6c7086")
+BLUE, GREEN, YELLOW, RED, MAUVE = (
+    fg(c) for c in ("#89b4fa", "#a6e3a1", "#f9e2af", "#f38ba8", "#cba6f7")
+)
+CARD = bg("#313244")
+RESET, BOLD = "\033[0m", "\033[1m"
+
+STATES = {
+    "working": (YELLOW, "◐", "working"),
+    "done": (GREEN, "✓", "finished"),
+    "needs-input": (RED, "●", "needs input"),
+}
+
+
+def tmux(*args):
+    r = subprocess.run(["tmux", *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def clip(s, n):
+    return s if len(s) <= n else s[: max(n - 1, 0)] + "…"
+
+
+def branch_of(path):
+    r = subprocess.run(["git", "-C", path or ".", "branch", "--show-current"],
+                       capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def render(width, height=0):
+    me = tmux("display", "-t", os.environ.get("TMUX_PANE", ""), "-p", "#{session_name}")
+    out = []
+    owners = []  # session name owning each output row, "-" for none (for clicks)
+    owner = ["-"]
+
+    def row(text, color=TEXT, current=False, bold=False, bar=BLUE):
+        # Pad to the pane width so the current card gets a solid background.
+        body = clip(text, width - 2)
+        pad = " " * (width - 2 - len(body))
+        lead = f"{CARD}{bar}▌" if current else " "
+        style = (CARD if current else "") + color + (BOLD if bold else "")
+        out.append(f"{lead}{style}{body}{pad}{RESET}")
+        owners.append(owner[0])
+
+    out.append(f"{MAUVE}{BOLD} PROJECTS{RESET}")
+    out.append(f"{DIM} {'─' * (width - 2)}{RESET}")
+    owners.extend(["-", "-"])
+
+    for n, s in enumerate(tmux("list-sessions", "-F", "#{session_name}").splitlines(), 1):
+        cur = s == me
+        # The claude window's real pane, not the sidebar sitting beside it.
+        panes = [ln.split()[0] for ln in tmux(
+            "list-panes", "-t", f"={s}:claude", "-F", "#{pane_id} #{?#{@sidebar},sb,main}"
+        ).splitlines() if ln.endswith("main")]
+        pane = panes[0] if panes else ""
+        title = tmux("display", "-t", pane, "-p", "#{pane_title}") if pane else ""
+        path = tmux("display", "-t", pane, "-p", "#{pane_current_path}") if pane else ""
+        state = tmux("show-option", "-qv", "-t", f"={s}:", "@claude_state")
+        bells = tmux("list-windows", "-t", f"={s}", "-F", "#{window_bell_flag}").count("1")
+        branch = branch_of(path)
+
+        owner[0] = s
+        row(f" {n}  {s}", TEXT if cur else SUB, cur, bold=True)
+        if state in STATES:
+            color, icon, label = STATES[state]
+            since = tmux("show-option", "-qv", "-t", f"={s}:", "@claude_since")
+            age = ""
+            if state == "working" and since.isdigit():
+                mins, secs = divmod(max(int(time.time()) - int(since), 0), 60)
+                age = f" {mins}m{secs:02d}s" if mins else f" {secs}s"
+            row(f"    {icon} {label}{age}", color, cur, bar=color)
+        elif bells:
+            row("    ● needs attention", RED, cur)
+
+        # Claude Code titles its pane "<glyph> task"; ignore the shell's default title.
+        is_claude = title[:1] == "✳" or "\u2800" <= title[:1] <= "\u28ff"
+        task = title[1:].replace("Claude Code", "").strip(" ·-") if is_claude else ""
+        if task:
+            row(f"    {task}", SUB if cur else DIM, cur)
+        row(f"    {branch + ' · ' if branch else ''}{os.path.basename(path)}", DIM, cur)
+
+        # Window strip: the session's active window is bracketed.
+        names = []
+        for w in tmux("list-windows", "-t", f"={s}", "-F",
+                      "#{window_active}\t#{window_name}").splitlines():
+            active, _, name = w.partition("\t")
+            names.append(f"[{name}]" if active == "1" else name)
+        row("    " + "  ".join(names), BLUE if cur else DIM, cur)
+        out.append("")
+        owners.append("-")
+        owner[0] = "-"
+
+    # Key legend pinned to the bottom of the pane.
+    legend = ["⌘1-9  project", "⌘N open  ⌘⇧W close", "⌘T tab  ⌘W close tab", "⌘D / ⌘⇧D  split"]
+    for _ in range(max(height - len(out) - len(legend) - 1, 0)):
+        out.append("")
+        owners.append("-")
+    out.append(f"{DIM} {'─' * (width - 2)}{RESET}")
+    owners.append("-")
+    for line in legend:
+        out.append(f"{DIM} {clip(line, width - 2)}{RESET}")
+        owners.append("-")
+    tmux("set-option", "-g", "@sidebar_rows", " ".join(owners))
+    return out
+
+
+def main():
+    if "--once" in sys.argv:
+        print("\n".join(render(32)))
+        return
+    sys.stdout.write("\033[?25l\033[2J")
+    pane = os.environ.get("TMUX_PANE", "")
+    while True:
+        if len(tmux("list-panes", "-t", pane, "-F", "x").splitlines()) <= 1:
+            return
+        size = shutil.get_terminal_size((32, 24))
+        lines = render(size.columns, size.lines)[: size.lines]
+        sys.stdout.write("\033[H" + "\033[K\n".join(lines) + "\033[K\033[J")
+        sys.stdout.flush()
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

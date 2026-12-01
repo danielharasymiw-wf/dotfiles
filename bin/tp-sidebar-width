@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Print the sidebar width: the last width you dragged one to, else 28.
+w=$(tmux show-option -gqv @sidebar_width); echo "${w:-28}"

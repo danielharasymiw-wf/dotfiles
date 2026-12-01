@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# After tmux-resurrect restores: drop the sidebar panes it brought back as bare
+# shells (a narrow leftmost pane in a window with others), then add real ones.
+tmux list-panes -a -F '#{pane_id} #{pane_left} #{pane_width} #{window_panes} #{pane_current_command}' |
+while read -r id left width count cmd; do
+  case "$cmd" in zsh|bash|sh|python3*|Python) ;; *) continue ;; esac
+  [ "$left" = 0 ] && [ "$width" -le 40 ] && [ "$count" -gt 1 ] && tmux kill-pane -t "$id"
+done
+for w in $(tmux list-windows -a -F '#{window_id}'); do tp-sidebar-ensure "$w"; done

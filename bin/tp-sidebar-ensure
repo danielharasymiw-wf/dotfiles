@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# tp-sidebar-ensure <window_id>: give the window a project sidebar if it has none.
+w="$1"
+tmux list-panes -t "$w" -F '#{@sidebar}' 2>/dev/null | grep -q 1 && exit 0
+id=$(tmux split-window -t "$w" -hbd -l "$(tp-sidebar-width)" -P -F '#{pane_id}' tp-sidebar) || exit 0
+tmux set-option -p -t "$id" @sidebar 1

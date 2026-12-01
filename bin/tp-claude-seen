@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Run when a client switches session: viewing a finished project clears its flag.
+sid=$(tmux display -p '#{session_id}')
+case "$(tmux show-option -qv -t "$sid" @claude_state)" in
+  done|needs-input) tmux set-option -t "$sid" @claude_state idle ;;
+esac

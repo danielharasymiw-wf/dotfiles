@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Toggle the project sidebar in the current window.
+existing=$(tmux list-panes -F '#{pane_id} #{@sidebar}' | awk '$2==1{print $1}')
+if [ -n "$existing" ]; then tmux kill-pane -t "$existing"; exit; fi
+id=$(tmux split-window -hbd -l "$(tp-sidebar-width)" -P -F '#{pane_id}' tp-sidebar)
+tmux set-option -p -t "$id" @sidebar 1

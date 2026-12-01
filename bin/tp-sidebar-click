@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# tp-sidebar-click <row>: switch to the project whose card is on that sidebar row.
+row="$1"
+name=$(tmux show-option -gqv @sidebar_rows | tr ' ' '\n' | sed -n "$((row+1))p")
+[ -n "$name" ] && [ "$name" != "-" ] && tmux switch-client -t "=$name:"

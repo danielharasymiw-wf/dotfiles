@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Fuzzy-pick a git repo under ~/workspaces and open it with tp. Pass -n for another copy.
+d=$(find ~/workspaces -maxdepth 3 -name .git -prune -exec dirname {} \; | sort | fzf --prompt='project> ') && tp "$@" "$d"

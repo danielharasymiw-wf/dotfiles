@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Ghostty's startup command: attach to tmux if projects are open, else pick one.
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+if tmux has-session 2>/dev/null; then exec tmux attach; fi
+d=$(find ~/workspaces -maxdepth 3 -name .git -prune -exec dirname {} \; | sort | fzf --prompt='project> ')
+[ -n "$d" ] && exec tp "$d"
+exec "${SHELL:-/bin/zsh}" -l

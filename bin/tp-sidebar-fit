@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Give every sidebar its set width; tmux scales panes proportionally when a
+# window is created small and then attached to a big terminal.
+w=$(tp-sidebar-width)
+tmux list-panes -a -F '#{pane_id} #{@sidebar} #{pane_width}' | while read -r id sb pw; do
+  [ "$sb" = 1 ] && [ "$pw" != "$w" ] && tmux resize-pane -t "$id" -x "$w"
+done

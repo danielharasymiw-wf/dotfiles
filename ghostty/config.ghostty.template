@@ -1,0 +1,39 @@
+keybind = cmd+digit_1=unbind
+keybind = cmd+digit_2=unbind
+keybind = cmd+digit_3=unbind
+keybind = cmd+digit_4=unbind
+keybind = cmd+digit_5=unbind
+keybind = cmd+digit_6=unbind
+keybind = cmd+digit_7=unbind
+keybind = cmd+digit_8=unbind
+keybind = cmd+digit_9=unbind
+keybind = cmd+shift+left_bracket=unbind
+keybind = cmd+shift+right_bracket=unbind
+keybind = cmd+digit_1=text:\x13\x1b1
+keybind = cmd+digit_2=text:\x13\x1b2
+keybind = cmd+digit_3=text:\x13\x1b3
+keybind = cmd+digit_4=text:\x13\x1b4
+keybind = cmd+digit_5=text:\x13\x1b5
+keybind = cmd+digit_6=text:\x13\x1b6
+keybind = cmd+digit_7=text:\x13\x1b7
+keybind = cmd+digit_8=text:\x13\x1b8
+keybind = cmd+digit_9=text:\x13\x1b9
+keybind = cmd+shift+left_bracket=text:\x13p
+keybind = cmd+shift+right_bracket=text:\x13n
+
+# Mac-style shortcuts drive tmux (Ctrl-s is the tmux prefix)
+keybind = cmd+t=unbind
+keybind = cmd+w=unbind
+keybind = cmd+n=unbind
+keybind = cmd+shift+w=unbind
+keybind = cmd+d=unbind
+keybind = cmd+shift+d=unbind
+keybind = cmd+t=text:\x13c
+keybind = cmd+w=text:\x13&
+keybind = cmd+n=text:\x13o
+keybind = cmd+shift+w=text:\x13X
+keybind = cmd+d=text:\x13%
+keybind = cmd+shift+d=text:\x13\x22
+
+# New windows open into tmux (attach if projects are open, else pick one)
+command = @HOME@/.local/bin/tp-start

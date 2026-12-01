@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# tp-claude-state working|done|needs-input|idle
+# Called from Claude Code hooks; records the state on this pane's tmux session
+# so the sidebar can show it. A finished run you are already looking at is idle.
+[ -n "$TMUX_PANE" ] || exit 0
+state="$1"
+sid=$(tmux display -t "$TMUX_PANE" -p '#{session_id}') || exit 0
+if [ "$state" = done ] || [ "$state" = needs-input ]; then
+  viewing=$(tmux display -t "$TMUX_PANE" -p '#{&&:#{session_attached},#{&&:#{window_active},#{pane_active}}}')
+  [ "$viewing" = 1 ] && state=idle
+fi
+prev=$(tmux show-option -qv -t "$sid" @claude_state)
+tmux set-option -t "$sid" @claude_state "$state"
+[ "$state" != "$prev" ] && tmux set-option -t "$sid" @claude_since "$(date +%s)"
+# Tell the user when a project they are not looking at finishes or needs them.
+name=$(tmux display -t "$TMUX_PANE" -p '#{session_name}')
+case "$state" in
+  done)        msg="Finished" ;;
+  needs-input) msg="Needs your input" ;;
+esac
+[ -n "$msg" ] && osascript -e "display notification \"$msg\" with title \"Claude · $name\" sound name \"Glass\"" >/dev/null 2>&1
