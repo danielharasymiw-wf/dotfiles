@@ -7,3 +7,4 @@ while read -r id left width count cmd; do
   [ "$left" = 0 ] && [ "$width" -le 40 ] && [ "$count" -gt 1 ] && tmux kill-pane -t "$id"
 done
 for w in $(tmux list-windows -a -F '#{window_id}'); do tp-sidebar-ensure "$w"; done
+exit 0
