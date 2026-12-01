@@ -13,11 +13,19 @@ prev=$(tmux show-option -qv -t "$sid" @claude_state)
 tmux set-option -t "$sid" @claude_state "$state"
 [ "$state" != "$prev" ] && tmux set-option -t "$sid" @claude_since "$(date +%s)"
 # Tell the user when a project they are not looking at finishes or needs them.
-# No sound: peon-ping already plays one for these events.
+# No sound: peon-ping already plays one for these events. Clicking the
+# notification brings Ghostty forward on that project (osascript notifications
+# belong to Script Editor, so clicking those opened it instead).
 name=$(tmux display -t "$TMUX_PANE" -p '#{session_name}')
 case "$state" in
   done)        msg="Finished" ;;
   needs-input) msg="Needs your input" ;;
 esac
-[ -n "$msg" ] && osascript -e "display notification \"$msg\" with title \"Claude · $name\"" >/dev/null 2>&1
+if [ -n "$msg" ]; then
+  # Falls back to osascript if terminal-notifier is missing or not allowed to notify.
+  terminal-notifier -title "Claude · $name" -message "$msg" -group "claude-$name" \
+    -activate com.mitchellh.ghostty \
+    -execute "$(command -v tmux) switch-client -t '=$name:'" >/dev/null 2>&1 ||
+    osascript -e "display notification \"$msg\" with title \"Claude · $name\"" >/dev/null 2>&1
+fi
 exit 0

@@ -13,7 +13,7 @@ backup() {
 
 echo "==> Homebrew packages"
 command -v brew >/dev/null || { echo "Install Homebrew first: https://brew.sh"; exit 1; }
-brew install tmux fzf python3 git
+brew install tmux fzf python3 git terminal-notifier
 brew list --cask ghostty >/dev/null 2>&1 || brew install --cask ghostty
 
 echo "==> Scripts to ~/.local/bin"
