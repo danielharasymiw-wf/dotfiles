@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # Ghostty's startup command: attach to tmux if projects are open, else pick one.
+# Ghostty runs this without a login shell, and tmux hands its environment to
+# every pane, so load the login profile (~/.zprofile) once here first.
+if [ -z "$TP_START_LOGIN" ]; then
+  TP_START_LOGIN=1 exec "${SHELL:-/bin/zsh}" -l -c 'exec "$0"' "$0"
+fi
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if tmux has-session 2>/dev/null; then exec tmux attach; fi
 d=$(find ~/workspaces -maxdepth 3 -name .git -prune -exec dirname {} \; | sort | fzf --prompt='project> ')
