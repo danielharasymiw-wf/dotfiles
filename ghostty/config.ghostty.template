@@ -46,3 +46,9 @@ window-padding-y = 6
 window-padding-balance = true
 window-padding-color = extend
 adjust-cell-height = 10%
+
+# Easier reading: bigger, slightly bolder text, and no grey that is too
+# faint to read on the dark background (Ghostty lifts any cell below 3:1)
+font-size = 14
+font-thicken = true
+minimum-contrast = 3
