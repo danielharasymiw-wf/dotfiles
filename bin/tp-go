@@ -2,3 +2,4 @@
 # tp-go N: switch to the Nth project (session), in the order the status bar shows.
 name=$(tmux list-sessions -F '#S' | sed -n "${1}p")
 [ -n "$name" ] && tmux switch-client -t "=$name"
+exit 0

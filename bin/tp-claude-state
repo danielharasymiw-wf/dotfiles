@@ -19,3 +19,4 @@ case "$state" in
   needs-input) msg="Needs your input" ;;
 esac
 [ -n "$msg" ] && osascript -e "display notification \"$msg\" with title \"Claude · $name\" sound name \"Glass\"" >/dev/null 2>&1
+exit 0

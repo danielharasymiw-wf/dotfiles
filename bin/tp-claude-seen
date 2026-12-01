@@ -4,3 +4,4 @@ sid=$(tmux display -p '#{session_id}')
 case "$(tmux show-option -qv -t "$sid" @claude_state)" in
   done|needs-input) tmux set-option -t "$sid" @claude_state idle ;;
 esac
+exit 0

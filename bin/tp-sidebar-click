@@ -3,3 +3,4 @@
 row="$1"
 name=$(tmux show-option -gqv @sidebar_rows | tr ' ' '\n' | sed -n "$((row+1))p")
 [ -n "$name" ] && [ "$name" != "-" ] && tmux switch-client -t "=$name:"
+exit 0
