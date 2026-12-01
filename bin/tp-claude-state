@@ -13,10 +13,11 @@ prev=$(tmux show-option -qv -t "$sid" @claude_state)
 tmux set-option -t "$sid" @claude_state "$state"
 [ "$state" != "$prev" ] && tmux set-option -t "$sid" @claude_since "$(date +%s)"
 # Tell the user when a project they are not looking at finishes or needs them.
+# No sound: peon-ping already plays one for these events.
 name=$(tmux display -t "$TMUX_PANE" -p '#{session_name}')
 case "$state" in
   done)        msg="Finished" ;;
   needs-input) msg="Needs your input" ;;
 esac
-[ -n "$msg" ] && osascript -e "display notification \"$msg\" with title \"Claude · $name\" sound name \"Glass\"" >/dev/null 2>&1
+[ -n "$msg" ] && osascript -e "display notification \"$msg\" with title \"Claude · $name\"" >/dev/null 2>&1
 exit 0

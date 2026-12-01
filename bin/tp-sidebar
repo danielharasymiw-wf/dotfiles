@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """Project sidebar: one card per tmux session, refreshed every second.
 
+Only the sidebar you can see polls. Hidden ones sleep until tp-sidebar-fit
+(run by tmux hooks on window/session switches) sends SIGUSR1, which also makes
+the newly shown sidebar redraw at once.
+
 Usage: tp-sidebar [--once]
 """
 import os
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -31,11 +37,20 @@ STATES = {
     "done": (GREEN, "✓", "finished"),
     "needs-input": (RED, "●", "needs input"),
 }
+SHELLS = {"zsh", "bash", "sh", "fish", "-zsh", "-bash"}
+
+# One row per pane. Title goes last because it is free text.
+FIELDS = [
+    "session_name", "window_index", "window_name", "window_active", "window_bell_flag",
+    "pane_id", "@sidebar", "pane_current_command", "pane_current_path",
+    "@claude_state", "@claude_since", "pane_title",
+]
+FORMAT = "\t".join("#{%s}" % f for f in FIELDS)
 
 
 def tmux(*args):
     r = subprocess.run(["tmux", *args], capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else ""
+    return r.stdout.rstrip("\n") if r.returncode == 0 else ""
 
 
 def clip(s, n):
@@ -43,13 +58,59 @@ def clip(s, n):
 
 
 def branch_of(path):
-    r = subprocess.run(["git", "-C", path or ".", "branch", "--show-current"],
-                       capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else ""
+    """Current git branch, read from .git/HEAD (no git process)."""
+    d = path
+    while d and d != "/":
+        g = os.path.join(d, ".git")
+        try:
+            if os.path.isfile(g):  # worktree or submodule: "gitdir: <path>"
+                with open(g) as f:
+                    gitdir = f.read().split(":", 1)[1].strip()
+                g = os.path.normpath(os.path.join(d, gitdir))
+            elif not os.path.isdir(g):
+                d = os.path.dirname(d)
+                continue
+            with open(os.path.join(g, "HEAD")) as f:
+                head = f.read().strip()
+        except (OSError, IndexError):
+            return ""
+        return head[16:] if head.startswith("ref: refs/heads/") else head[:7]
+    return ""
 
 
-def render(width, height=0):
-    me = tmux("display", "-t", os.environ.get("TMUX_PANE", ""), "-p", "#{session_name}")
+def is_claude_title(title):
+    return title[:1] == "✳" or "⠀" <= title[:1] <= "⣿"
+
+
+def sessions():
+    """{session: {"windows": [(name, active)], "panes": [pane dicts]}} in tmux order."""
+    out = {}
+    seen_windows = set()
+    for line in tmux("list-panes", "-a", "-F", FORMAT).splitlines():
+        p = dict(zip(FIELDS, line.split("\t", len(FIELDS) - 1)))
+        s = out.setdefault(p["session_name"], {"windows": [], "panes": []})
+        key = (p["session_name"], p["window_index"])
+        if key not in seen_windows:
+            seen_windows.add(key)
+            s["windows"].append((p["window_name"], p["window_active"] == "1",
+                                 p["window_bell_flag"] == "1"))
+        if p["@sidebar"] != "1":
+            s["panes"].append(p)
+    return out
+
+
+def claude_pane(panes):
+    """The pane Claude runs in: the one it titled, else the claude window's."""
+    for p in panes:
+        if is_claude_title(p["pane_title"]):
+            return p
+    for p in panes:
+        if p["window_name"] == "claude":
+            return p
+    return panes[0] if panes else None
+
+
+def render(me, width, height=0):
     out = []
     owners = []  # session name owning each output row, "-" for none (for clicks)
     owner = ["-"]
@@ -67,24 +128,23 @@ def render(width, height=0):
     out.append(f"{DIM} {'─' * (width - 2)}{RESET}")
     owners.extend(["-", "-"])
 
-    for n, s in enumerate(tmux("list-sessions", "-F", "#{session_name}").splitlines(), 1):
+    for n, (s, info) in enumerate(sessions().items(), 1):
         cur = s == me
-        # The claude window's real pane, not the sidebar sitting beside it.
-        panes = [ln.split()[0] for ln in tmux(
-            "list-panes", "-t", f"={s}:claude", "-F", "#{pane_id} #{?#{@sidebar},sb,main}"
-        ).splitlines() if ln.endswith("main")]
-        pane = panes[0] if panes else ""
-        title = tmux("display", "-t", pane, "-p", "#{pane_title}") if pane else ""
-        path = tmux("display", "-t", pane, "-p", "#{pane_current_path}") if pane else ""
-        state = tmux("show-option", "-qv", "-t", f"={s}:", "@claude_state")
-        bells = tmux("list-windows", "-t", f"={s}", "-F", "#{window_bell_flag}").count("1")
+        p = claude_pane(info["panes"]) or {}
+        title = p.get("pane_title", "")
+        path = p.get("pane_current_path", "")
+        state = p.get("@claude_state", "")
+        # Claude exited without its SessionEnd hook firing: nothing is running.
+        if state == "working" and p.get("pane_current_command") in SHELLS:
+            state = ""
+        bells = sum(1 for _, _, bell in info["windows"] if bell)
         branch = branch_of(path)
 
         owner[0] = s
         row(f" {n}  {s}", TEXT if cur else SUB, cur, bold=True)
         if state in STATES:
             color, icon, label = STATES[state]
-            since = tmux("show-option", "-qv", "-t", f"={s}:", "@claude_since")
+            since = p.get("@claude_since", "")
             age = ""
             if state == "working" and since.isdigit():
                 mins, secs = divmod(max(int(time.time()) - int(since), 0), 60)
@@ -94,18 +154,13 @@ def render(width, height=0):
             row("    ● needs attention", RED, cur)
 
         # Claude Code titles its pane "<glyph> task"; ignore the shell's default title.
-        is_claude = title[:1] == "✳" or "\u2800" <= title[:1] <= "\u28ff"
-        task = title[1:].replace("Claude Code", "").strip(" ·-") if is_claude else ""
+        task = title[1:].replace("Claude Code", "").strip(" ·-") if is_claude_title(title) else ""
         if task:
             row(f"    {task}", SUB if cur else DIM, cur)
         row(f"    {branch + ' · ' if branch else ''}{os.path.basename(path)}", DIM, cur)
 
         # Window strip: the session's active window is bracketed.
-        names = []
-        for w in tmux("list-windows", "-t", f"={s}", "-F",
-                      "#{window_active}\t#{window_name}").splitlines():
-            active, _, name = w.partition("\t")
-            names.append(f"[{name}]" if active == "1" else name)
+        names = [f"[{name}]" if active else name for name, active, _ in info["windows"]]
         row("    " + "  ".join(names), BLUE if cur else DIM, cur)
         out.append("")
         owners.append("-")
@@ -121,24 +176,47 @@ def render(width, height=0):
     for line in legend:
         out.append(f"{DIM} {clip(line, width - 2)}{RESET}")
         owners.append("-")
-    tmux("set-option", "-g", "@sidebar_rows", " ".join(owners))
-    return out
+    return out, owners
 
 
 def main():
-    if "--once" in sys.argv:
-        print("\n".join(render(32)))
-        return
-    sys.stdout.write("\033[?25l\033[2J")
     pane = os.environ.get("TMUX_PANE", "")
+    if "--once" in sys.argv:
+        me = tmux("display", "-p", "#{session_name}")
+        print("\n".join(render(me, 32)[0]))
+        return
+    # SIGUSR1 writes a byte to this pipe, so wait() returns early on a wake-up.
+    r, w = os.pipe()
+    os.set_blocking(w, False)
+    signal.signal(signal.SIGUSR1, lambda *_: None)
+    signal.set_wakeup_fd(w)
+
+    def wait(secs):
+        if select.select([r], [], [], secs)[0]:
+            os.read(r, 512)
+    sys.stdout.write("\033[?25l\033[2J")
+    last = last_owners = None
     while True:
-        if len(tmux("list-panes", "-t", pane, "-F", "x").splitlines()) <= 1:
-            return
+        info = tmux("display", "-t", pane, "-p",
+                    "#{window_panes}\t#{window_active}\t#{session_attached}\t#{session_name}")
+        panes, active, attached, me = (info.split("\t") + ["", "", "", ""])[:4]
+        if not panes or int(panes) <= 1:
+            return  # the window's other panes are gone; close with it
+        if active != "1" or attached in ("", "0"):
+            last = None  # hidden: redraw as soon as it is shown again
+            wait(30)
+            continue
         size = shutil.get_terminal_size((32, 24))
-        lines = render(size.columns, size.lines)[: size.lines]
-        sys.stdout.write("\033[H" + "\033[K\n".join(lines) + "\033[K\033[J")
-        sys.stdout.flush()
-        time.sleep(1)
+        lines, owners = render(me, size.columns, size.lines)
+        lines = lines[: size.lines]
+        if lines != last:
+            sys.stdout.write("\033[H" + "\033[K\n".join(lines) + "\033[K\033[J")
+            sys.stdout.flush()
+            last = lines
+        if owners != last_owners:
+            tmux("set-option", "-g", "@sidebar_rows", " ".join(owners))
+            last_owners = owners
+        wait(1)
 
 
 if __name__ == "__main__":

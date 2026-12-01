@@ -5,4 +5,6 @@ w=$(tp-sidebar-width)
 tmux list-panes -a -F '#{pane_id} #{@sidebar} #{pane_width}' | while read -r id sb pw; do
   [ "$sb" = 1 ] && [ "$pw" != "$w" ] && tmux resize-pane -t "$id" -x "$w"
 done
+# Wake the sidebars so the one now on screen redraws (hidden ones sleep).
+pkill -USR1 -f 'bin/tp-sidebar$' 2>/dev/null
 exit 0

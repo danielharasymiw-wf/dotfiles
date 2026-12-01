@@ -46,11 +46,22 @@ p = os.path.expanduser("~/.claude/settings.json")
 os.makedirs(os.path.dirname(p), exist_ok=True)
 d = json.load(open(p)) if os.path.exists(p) else {}
 hooks = d.setdefault("hooks", {})
-for event, state in [("UserPromptSubmit", "working"), ("Stop", "done"), ("Notification", "needs-input")]:
+# Notification only for prompts that block Claude, not the "still waiting" nudge
+# it sends after a minute idle (that would turn a finished project red).
+for event, state, matcher in [
+    ("UserPromptSubmit", "working", ""),
+    ("Stop", "done", ""),
+    ("Notification", "needs-input", "permission_prompt|elicitation_dialog"),
+    ("SessionEnd", "idle", ""),
+]:
     cmd = f"tp-claude-state {state}"
     entries = hooks.setdefault(event, [])
-    if not any(h.get("command") == cmd for e in entries for h in e.get("hooks", [])):
-        entries.append({"matcher": "", "hooks": [{"type": "command", "command": cmd, "async": True}]})
+    mine = [e for e in entries if any(h.get("command") == cmd for h in e.get("hooks", []))]
+    if mine:
+        for e in mine:
+            e["matcher"] = matcher
+    else:
+        entries.append({"matcher": matcher, "hooks": [{"type": "command", "command": cmd, "async": True}]})
 json.dump(d, open(p, "w"), indent=2)
 PY
 
