@@ -5,8 +5,11 @@ Only the sidebar you can see polls. Hidden ones sleep until tp-sidebar-fit
 (run by tmux hooks on window/session switches) sends SIGUSR1, which also makes
 the newly shown sidebar redraw at once.
 
-Usage: tp-sidebar [--once]
+Usage: tp-sidebar [--once | --refresh-prs repo@branch ...]
 """
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import json
 import os
 import re
 import select
@@ -17,6 +20,12 @@ import sys
 import time
 
 signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+
+PR_CACHE_PATH = "/tmp/tp-pr-cache.json"
+PR_LOCK_PATH = "/tmp/tp-pr-cache.lock"
+PR_TTL_OPEN = 60
+PR_TTL_IDLE = 180
+DEFAULT_BRANCHES = {"main", "master", "develop", "HEAD"}
 
 
 def fg(h):
@@ -44,7 +53,7 @@ SHELLS = {"zsh", "bash", "sh", "fish", "-zsh", "-bash"}
 
 # One row per pane. Title goes last because it is free text.
 FIELDS = [
-    "session_name", "window_index", "window_name", "window_active", "window_bell_flag",
+    "session_id", "session_name", "window_index", "window_name", "window_active", "window_bell_flag",
     "pane_id", "@sidebar", "pane_current_command", "pane_current_path",
     "@claude_state", "@claude_since", "pane_title",
 ]
@@ -60,8 +69,8 @@ def clip(s, n):
     return s if len(s) <= n else s[: max(n - 1, 0)] + "…"
 
 
-def branch_of(path):
-    """Current git branch, read from .git/HEAD (no git process)."""
+def git_info(path):
+    """Return (branch, is_named_branch, owner_repo) from .git files (no git process)."""
     d = path
     while d and d != "/":
         g = os.path.join(d, ".git")
@@ -76,9 +85,197 @@ def branch_of(path):
             with open(os.path.join(g, "HEAD")) as f:
                 head = f.read().strip()
         except (OSError, IndexError):
-            return ""
-        return head[16:] if head.startswith("ref: refs/heads/") else head[:7]
+            return "", False, ""
+        if head.startswith("ref: refs/heads/"):
+            branch, named = head[16:], True
+        else:
+            branch, named = head[:7], False
+        return branch, named, _origin_repo(g)
+    return "", False, ""
+
+
+def _origin_repo(gitdir):
+    """Parse GitHub 'owner/repo' from .git/config's [remote "origin"] url."""
+    cfg_dir = gitdir
+    commondir = os.path.join(gitdir, "commondir")
+    if os.path.isfile(commondir):
+        try:
+            with open(commondir) as f:
+                cfg_dir = os.path.normpath(os.path.join(gitdir, f.read().strip()))
+        except OSError:
+            pass
+    try:
+        with open(os.path.join(cfg_dir, "config")) as f:
+            in_origin = False
+            for line in f:
+                s = line.strip()
+                if s.startswith("["):
+                    in_origin = s == '[remote "origin"]'
+                elif in_origin and s.startswith("url"):
+                    url = s.split("=", 1)[1].strip()
+                    m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?$", url)
+                    return m.group(1) if m else ""
+    except OSError:
+        pass
     return ""
+
+
+def _summarize_checks(rollup):
+    """Collapse GitHub statusCheckRollup entries into 'fail' | 'pending' | 'pass' | ''."""
+    if not rollup:
+        return ""
+    saw_pending = False
+    for c in rollup:
+        if c.get("__typename") == "StatusContext" or "state" in c and c.get("state"):
+            st = (c.get("state") or "").upper()
+            if st in ("FAILURE", "ERROR"):
+                return "fail"
+            if st in ("PENDING", "EXPECTED"):
+                saw_pending = True
+        else:
+            status = (c.get("status") or "").upper()
+            concl = (c.get("conclusion") or "").upper()
+            if status and status != "COMPLETED":
+                saw_pending = True
+            elif concl in ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED", "STALE"):
+                return "fail"
+    return "pending" if saw_pending else "pass"
+
+
+def _fetch_pr(repo, branch):
+    """Query gh for the best matching PR (open > merged) for repo@branch.
+
+    Returns (ok, pr_dict_or_None). ok=False on network/gh error so cached data is kept.
+    """
+    gh = shutil.which("gh") or "/opt/homebrew/bin/gh"
+    if not os.path.exists(gh):
+        return False, None
+    try:
+        r = subprocess.run(
+            [
+                gh, "pr", "list", "--repo", repo, "--head", branch,
+                "--state", "all", "--limit", "5",
+                "--json", "number,state,isDraft,reviewDecision,url,statusCheckRollup",
+            ],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False, None
+    if r.returncode != 0:
+        return False, None
+    try:
+        prs = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return False, None
+    if not prs:
+        return True, None
+    # Prefer newest OPEN PR, else newest MERGED PR; ignore CLOSED-unmerged PRs.
+    chosen = next((p for p in prs if p.get("state") == "OPEN"), None)
+    if not chosen:
+        chosen = next((p for p in prs if p.get("state") == "MERGED"), None)
+    if not chosen:
+        return True, None
+    return True, {
+        "number": chosen["number"],
+        "state": chosen["state"],
+        "isDraft": bool(chosen.get("isDraft")),
+        "reviewDecision": chosen.get("reviewDecision") or "",
+        "checks": _summarize_checks(chosen.get("statusCheckRollup") or []),
+        "url": chosen.get("url") or "",
+    }
+
+
+def refresh_prs(keys):
+    """Background worker: fetch stale repo@branch PRs in parallel and update cache."""
+    lock = open(PR_LOCK_PATH, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    try:
+        try:
+            with open(PR_CACHE_PATH) as f:
+                cache = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            cache = {}
+
+        now = time.time()
+        unique = list(dict.fromkeys(k for k in keys if "@" in k))
+        if not unique:
+            return
+
+        def work(key):
+            repo, branch = key.split("@", 1)
+            return key, _fetch_pr(repo, branch)
+
+        changed = False
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for key, (ok, pr) in pool.map(work, unique):
+                prev = cache.get(key)
+                if ok:
+                    if not prev or prev.get("pr") != pr:
+                        changed = True
+                    cache[key] = {"ts": now, "pr": pr}
+                else:
+                    # Keep prior PR on transient error; back off before retrying.
+                    cache[key] = {"ts": now, "pr": prev.get("pr") if prev else None}
+
+        # Drop entries older than 1 day so the cache stays tiny.
+        cache = {k: v for k, v in cache.items() if now - v.get("ts", 0) < 86400}
+        tmp = f"{PR_CACHE_PATH}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(cache, f)
+        os.replace(tmp, PR_CACHE_PATH)
+        if changed:
+            subprocess.run(["pkill", "-USR1", "-f", "bin/tp-sidebar$"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    finally:
+        lock.close()
+
+
+_pr_cache = {}
+_pr_cache_mtime = 0.0
+_last_refresh_spawn = 0.0
+
+
+def load_pr_cache():
+    global _pr_cache, _pr_cache_mtime
+    try:
+        mtime = os.path.getmtime(PR_CACHE_PATH)
+    except OSError:
+        return _pr_cache
+    if mtime != _pr_cache_mtime:
+        try:
+            with open(PR_CACHE_PATH) as f:
+                _pr_cache = json.load(f)
+            _pr_cache_mtime = mtime
+        except (OSError, json.JSONDecodeError):
+            pass
+    return _pr_cache
+
+
+def format_pr(pr):
+    """Return (label, color) for a cached PR dict."""
+    num = f"#{pr['number']}"
+    state = pr.get("state")
+    if state == "MERGED":
+        return f"{num} merged", MAUVE
+    if pr.get("isDraft"):
+        suffix = " ✗ CI" if pr.get("checks") == "fail" else ""
+        return f"{num} draft{suffix}", RED if suffix else DIM
+    checks = pr.get("checks", "")
+    review = pr.get("reviewDecision", "")
+    if checks == "fail":
+        return f"{num} ✗ CI", RED
+    if review == "CHANGES_REQUESTED":
+        return f"{num} ✗ changes", RED
+    if checks == "pending":
+        return f"{num} ◐ CI", YELLOW
+    if review == "APPROVED":
+        return f"{num} ✓ approved", GREEN
+    if checks == "pass":
+        return f"{num} ✓ CI", BLUE
+    return f"{num} open", BLUE
 
 
 def same_name(folder, session):
@@ -97,7 +294,7 @@ def sessions():
     seen_windows = set()
     for line in tmux("list-panes", "-a", "-F", FORMAT).splitlines():
         p = dict(zip(FIELDS, line.split("\t", len(FIELDS) - 1)))
-        s = out.setdefault(p["session_name"], {"windows": [], "panes": []})
+        s = out.setdefault(p["session_name"], {"id": p["session_id"], "windows": [], "panes": []})
         key = (p["session_name"], p["window_index"])
         if key not in seen_windows:
             seen_windows.add(key)
@@ -123,14 +320,24 @@ def render(me, width, height=0):
     out = []
     owners = []  # session name owning each output row, "-" for none (for clicks)
     owner = ["-"]
+    cache = load_pr_cache()
+    now = time.time()
+    stale_keys = []
+    session_prs = {}
 
-    def row(text, color=TEXT, current=False, bold=False, bar=BLUE):
+    def row(text, color=TEXT, current=False, bold=False, bar=BLUE, url=""):
         # Pad to the pane width so the current card gets a solid background.
         body = clip(text, width - 2)
         pad = " " * (width - 2 - len(body))
         lead = f"{CARD}{bar}▌" if current else " "
         style = (CARD if current else "") + color + (BOLD if bold else "")
-        out.append(f"{lead}{style}{body}{pad}{RESET}")
+        if url:
+            stripped = body.lstrip(" ")
+            indent = body[: len(body) - len(stripped)]
+            content = f"{indent}\033]8;;{url}\033\\{stripped}\033]8;;\033\\"
+        else:
+            content = body
+        out.append(f"{lead}{style}{content}{pad}{RESET}")
         owners.append(owner[0])
 
     out.append("")
@@ -148,7 +355,20 @@ def render(me, width, height=0):
         if state == "working" and p.get("pane_current_command") in SHELLS:
             state = ""
         bells = sum(1 for _, _, bell in info["windows"] if bell)
-        branch = branch_of(path)
+        branch, named_branch, repo = git_info(path)
+
+        pr = None
+        if repo and named_branch and branch not in DEFAULT_BRANCHES:
+            key = f"{repo}@{branch}"
+            entry = cache.get(key)
+            if entry:
+                pr = entry.get("pr")
+                ttl = PR_TTL_OPEN if (pr and pr.get("state") == "OPEN") else PR_TTL_IDLE
+                if now - entry.get("ts", 0) >= ttl:
+                    stale_keys.append(key)
+            else:
+                stale_keys.append(key)
+        session_prs[info["id"]] = f"{pr['number']}\t{pr['url']}" if (pr and pr.get("url")) else ""
 
         owner[0] = s
         row(f" {n}  {s}", TEXT if cur else SUB, cur, bold=True)
@@ -175,6 +395,10 @@ def render(me, width, height=0):
         if where:
             row(f"    {where}", DIM, cur)
 
+        if pr:
+            pr_label, pr_color = format_pr(pr)
+            row(f"    {pr_label}", pr_color, cur, url=pr.get("url", ""))
+
         # Window strip for other projects; the status bar lists the current one's.
         if not cur:
             names = [f"[{name}]" if active else name for name, active, _ in info["windows"]]
@@ -193,10 +417,30 @@ def render(me, width, height=0):
     for line in legend:
         out.append(f"{DIM} {clip(line, width - 2)}{RESET}")
         owners.append("-")
-    return out, owners
+    return out, owners, stale_keys, session_prs
+
+
+def maybe_spawn_pr_refresh(stale_keys):
+    global _last_refresh_spawn
+    now = time.time()
+    if not stale_keys or now - _last_refresh_spawn < 10:
+        return
+    _last_refresh_spawn = now
+    try:
+        subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "--refresh-prs", *dict.fromkeys(stale_keys)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        pass
 
 
 def main():
+    if "--refresh-prs" in sys.argv:
+        idx = sys.argv.index("--refresh-prs")
+        refresh_prs(sys.argv[idx + 1 :])
+        return
     pane = os.environ.get("TMUX_PANE", "")
     if "--once" in sys.argv:
         me = tmux("display", "-p", "#{session_name}")
@@ -213,6 +457,7 @@ def main():
             os.read(r, 512)
     sys.stdout.write("\033[?25l\033[2J")
     last = last_owners = None
+    last_prs = {}
     while True:
         info = tmux("display", "-t", pane, "-p",
                     "#{window_panes}\t#{window_active}\t#{session_attached}\t#{session_name}")
@@ -224,7 +469,8 @@ def main():
             wait(30)
             continue
         size = shutil.get_terminal_size((32, 24))
-        lines, owners = render(me, size.columns, size.lines)
+        lines, owners, stale_keys, session_prs = render(me, size.columns, size.lines)
+        maybe_spawn_pr_refresh(stale_keys)
         lines = lines[: size.lines]
         if lines != last:
             sys.stdout.write("\033[H" + "\033[K\n".join(lines) + "\033[K\033[J")
@@ -236,6 +482,14 @@ def main():
                 tmux("set-option", "-p", "-t", pane, "@sidebar_rows", encoded)
             tmux("set-option", "-g", "@sidebar_rows", encoded)
             last_owners = owners
+        for sid, val in session_prs.items():
+            if last_prs.get(sid) != val:
+                if val:
+                    tmux("set-option", "-t", sid, "@pr_info", val)
+                else:
+                    tmux("set-option", "-u", "-t", sid, "@pr_info")
+                last_prs[sid] = val
+        last_prs = {sid: last_prs[sid] for sid in session_prs if sid in last_prs}
         wait(1)
 
 

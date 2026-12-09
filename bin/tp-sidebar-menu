@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """tp-sidebar-menu <client_tty> <mouse_x> <mouse_y>: right-click context menu for the project sidebar."""
+import shlex
 import subprocess
 import sys
 
@@ -53,6 +54,7 @@ def main():
     cmd = ["tmux", "display-menu", "-O", "-c", client, "-x", str(x), "-y", str(y)]
     if name and sid:
         title = name.replace("#", "##")
+        pr_info = tmux("show-option", "-qv", "-t", sid, "@pr_info")
         rename_cmd = (
             f"command-prompt -I {tmux_str(name)} -p 'Rename project:' "
             f"{{ rename-session -t '{sid}' \"%%%\" }}"
@@ -61,8 +63,12 @@ def main():
             f"confirm-before -p {tmux_str(f'close project {name}? (y/n)')} "
             f"{{ kill-session -t '{sid}' }}"
         )
+        cmd += ["-T", f"#[align=centre] {title} "]
+        if pr_info and "\t" in pr_info:
+            pr_num, pr_url = pr_info.split("\t", 1)
+            open_cmd = f"run-shell -b {tmux_str(f'open {shlex.quote(pr_url)}')}"
+            cmd += [f"Open PR #{pr_num}", "p", open_cmd, ""]
         cmd += [
-            "-T", f"#[align=centre] {title} ",
             "Rename", "r", rename_cmd,
             "Close project", "X", close_cmd,
             "",
