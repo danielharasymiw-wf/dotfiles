@@ -22,12 +22,17 @@ keybind = cmd+shift+left_bracket=text:\x13p
 keybind = cmd+shift+right_bracket=text:\x13n
 
 # Mac-style shortcuts drive tmux (Ctrl-s is the tmux prefix)
+keybind = cmd+c=unbind
 keybind = cmd+t=unbind
 keybind = cmd+w=unbind
 keybind = cmd+n=unbind
 keybind = cmd+shift+w=unbind
 keybind = cmd+d=unbind
 keybind = cmd+shift+d=unbind
+# Forward Cmd+C to tmux as Ctrl+Shift+C so drag-select + Cmd+C works inside
+# tmux panes; copy-on-select keeps Shift+drag native selections working too.
+keybind = cmd+c=csi:99;6u
+copy-on-select = clipboard
 keybind = cmd+t=text:\x13c
 keybind = cmd+w=text:\x13&
 keybind = cmd+n=text:\x13o
