@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# tp-claude-state working|done|needs-input|idle
-# Called from Claude Code hooks; records the state on this pane's tmux session
-# so the sidebar can show it. A finished run you are already looking at is idle.
+# tp-claude-state working|done|needs-input|idle [label]
+# Called from agent hooks (Claude Code / Cursor CLI); records the state on this
+# pane's tmux session so the sidebar can show it. A finished run you are already
+# looking at is idle.
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 [ -n "$TMUX_PANE" ] || exit 0
 state="$1"
+label="${2:-Claude}"
 sid=$(tmux display -t "$TMUX_PANE" -p '#{session_id}') || exit 0
 if [ "$state" = done ] || [ "$state" = needs-input ]; then
   viewing=$(tmux display -t "$TMUX_PANE" -p '#{&&:#{session_attached},#{&&:#{window_active},#{pane_active}}}')
@@ -22,10 +25,11 @@ case "$state" in
   needs-input) msg="Needs your input" ;;
 esac
 if [ -n "$msg" ]; then
+  group="$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')-$name"
   # Falls back to osascript if terminal-notifier is missing or not allowed to notify.
-  terminal-notifier -title "Claude · $name" -message "$msg" -group "claude-$name" \
+  terminal-notifier -title "$label · $name" -message "$msg" -group "$group" \
     -activate com.mitchellh.ghostty \
     -execute "$(command -v tmux) switch-client -t '=$name:'" >/dev/null 2>&1 ||
-    osascript -e "display notification \"$msg\" with title \"Claude · $name\"" >/dev/null 2>&1
+    osascript -e "display notification \"$msg\" with title \"$label · $name\"" >/dev/null 2>&1
 fi
 exit 0

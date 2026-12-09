@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# tp [-n] [dir]: one tmux session per project, with claude / nvim / shell windows.
+# tp [-n] [dir]: one tmux session per project, with agent / nvim / shell windows.
 # -n opens another session for a project that is already open (name-2, name-3, ...).
+# Set TP_AGENT=claude (or change the default below) to switch back to Claude.
+agent="${TP_AGENT:-agent}"
 new=0; [ "$1" = "-n" ] && { new=1; shift; }
 dir="$(cd "${1:-.}" && pwd)"
 base="$(basename "$dir" | tr '. ' '__')"
@@ -9,9 +11,11 @@ if [ "$new" = 1 ]; then
   i=1; while tmux has-session -t "=$name" 2>/dev/null; do i=$((i+1)); name="$base-$i"; done
 fi
 if ! tmux has-session -t "=$name" 2>/dev/null; then
-  tmux new-session -d -s "$name" -n claude -c "$dir" claude
-  tmux new-window -t "$name:" -n nvim -c "$dir" "nvim ."
+  # Through a login zsh, so ~/.zprofile (and ~/.wk/profile) set the environment;
+  # a bare command runs under sh -c with only the tmux server's environment.
+  tmux new-session -d -s "$name" -n "$agent" -c "$dir" "exec zsh -lc $agent"
+  tmux new-window -t "$name:" -n nvim -c "$dir" "exec zsh -lc 'nvim .'"
   tmux new-window -t "$name:" -n shell -c "$dir"
-  tmux select-window -t "$name:claude"
+  tmux select-window -t "$name:$agent"
 fi
 if [ -n "$TMUX" ]; then tmux switch-client -t "=$name"; else tmux attach -t "=$name"; fi

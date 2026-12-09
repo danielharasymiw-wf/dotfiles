@@ -107,12 +107,12 @@ def sessions():
 
 
 def claude_pane(panes):
-    """The pane Claude runs in: the one it titled, else the claude window's."""
+    """The pane the agent runs in: a Claude-titled one, else the claude/agent window's."""
     for p in panes:
         if is_claude_title(p["pane_title"]):
             return p
     for p in panes:
-        if p["window_name"] == "claude":
+        if p["window_name"] in ("claude", "agent", "cursor"):
             return p
     return panes[0] if panes else None
 
