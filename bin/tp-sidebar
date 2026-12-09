@@ -218,7 +218,7 @@ def main():
         if not panes or int(panes) <= 1:
             return  # the window's other panes are gone; close with it
         if active != "1" or attached in ("", "0"):
-            last = None  # hidden: redraw as soon as it is shown again
+            last = last_owners = None  # hidden: redraw and republish rows as soon as shown
             wait(30)
             continue
         size = shutil.get_terminal_size((32, 24))
@@ -229,7 +229,10 @@ def main():
             sys.stdout.flush()
             last = lines
         if owners != last_owners:
-            tmux("set-option", "-g", "@sidebar_rows", " ".join(owners))
+            encoded = "\t".join(owners)
+            if pane:
+                tmux("set-option", "-p", "-t", pane, "@sidebar_rows", encoded)
+            tmux("set-option", "-g", "@sidebar_rows", encoded)
             last_owners = owners
         wait(1)
 

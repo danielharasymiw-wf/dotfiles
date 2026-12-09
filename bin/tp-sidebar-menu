@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""tp-sidebar-menu <client_tty> <mouse_x> <mouse_y>: right-click context menu for the project sidebar."""
+import subprocess
+import sys
+
+
+def tmux(*args):
+    r = subprocess.run(["tmux", *args], capture_output=True, text=True)
+    return r.stdout.rstrip("\n") if r.returncode == 0 else ""
+
+
+def tmux_str(s):
+    escaped = s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+    return f'"{escaped}"'
+
+
+def row_project(row, pane=""):
+    raw = tmux("show-option", "-pqv", "-t", pane, "@sidebar_rows") if pane else ""
+    if not raw:
+        raw = tmux("show-option", "-gqv", "@sidebar_rows")
+    if not raw:
+        return ""
+    rows = raw.split("\t") if "\t" in raw else raw.split(" ")
+    if 0 <= row < len(rows) and rows[row] != "-":
+        return rows[row]
+    return ""
+
+
+def session_id_for(name):
+    for line in tmux("list-sessions", "-F", "#{session_id}\t#{session_name}").splitlines():
+        sid, sname = line.split("\t", 1)
+        if sname == name:
+            return sid
+    return ""
+
+
+def main():
+    if len(sys.argv) < 4:
+        return
+    client, x_str, y_str = sys.argv[1], sys.argv[2], sys.argv[3]
+    pane = sys.argv[4] if len(sys.argv) >= 5 else ""
+    try:
+        x, row = int(x_str), int(y_str)
+    except ValueError:
+        return
+
+    status_pos = tmux("show-option", "-gv", "status-position")
+    y = row + (1 if status_pos == "top" else 0)
+
+    name = row_project(row, pane)
+    sid = session_id_for(name) if name else ""
+
+    cmd = ["tmux", "display-menu", "-O", "-c", client, "-x", str(x), "-y", str(y)]
+    if name and sid:
+        title = name.replace("#", "##")
+        rename_cmd = (
+            f"command-prompt -I {tmux_str(name)} -p 'Rename project:' "
+            f"{{ rename-session -t '{sid}' \"%%%\" }}"
+        )
+        close_cmd = (
+            f"confirm-before -p {tmux_str(f'close project {name}? (y/n)')} "
+            f"{{ kill-session -t '{sid}' }}"
+        )
+        cmd += [
+            "-T", f"#[align=centre] {title} ",
+            "Rename", "r", rename_cmd,
+            "Close project", "X", close_cmd,
+            "",
+            "New project", "n", 'display-popup -E -w 70% -h 60% "tp-pick -n"',
+            "Hide sidebar", "B", "run-shell tp-sidebar-toggle",
+        ]
+    else:
+        cmd += [
+            "-T", "#[align=centre] Projects ",
+            "New project", "n", 'display-popup -E -w 70% -h 60% "tp-pick -n"',
+            "Hide sidebar", "B", "run-shell tp-sidebar-toggle",
+        ]
+
+    subprocess.run(cmd)
+
+
+if __name__ == "__main__":
+    main()

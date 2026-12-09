@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
-# tp-sidebar-click <row>: switch to the project whose card is on that sidebar row.
+# tp-sidebar-click <row> [pane_id]: switch to the project whose card is on that sidebar row.
 row="$1"
-name=$(tmux show-option -gqv @sidebar_rows | tr ' ' '\n' | sed -n "$((row+1))p")
+pane="${2:-}"
+raw=""
+[ -n "$pane" ] && raw=$(tmux show-option -pqv -t "$pane" @sidebar_rows 2>/dev/null)
+[ -n "$raw" ] || raw=$(tmux show-option -gqv @sidebar_rows)
+case "$raw" in
+  *$'\t'*) name=$(printf '%s\n' "$raw" | tr '\t' '\n' | sed -n "$((row+1))p") ;;
+  *)       name=$(printf '%s\n' "$raw" | tr ' ' '\n' | sed -n "$((row+1))p") ;;
+esac
 [ -n "$name" ] && [ "$name" != "-" ] && tmux switch-client -t "=$name:"
 exit 0

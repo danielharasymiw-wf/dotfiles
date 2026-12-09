@@ -24,7 +24,7 @@ Then quit and reopen Ghostty. Re-running the installer is safe.
 | Ctrl-s B | hide / show the sidebar in this window |
 | Ctrl-s Ctrl-r | restore projects after a reboot |
 
-`tp [-n] <dir>` opens a project from a shell. Click a project in the sidebar to switch.
+`tp [-n] <dir>` opens a project from a shell. Click a project in the sidebar to switch, or right-click to rename or close it.
 
 ## Layout
 
