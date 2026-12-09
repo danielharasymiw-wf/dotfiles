@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 
+signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+
 
 def fg(h):
     return "\033[38;2;%d;%d;%dm" % tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))

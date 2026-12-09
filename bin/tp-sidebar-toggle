@@ -2,5 +2,6 @@
 # Toggle the project sidebar in the current window.
 existing=$(tmux list-panes -F '#{pane_id} #{@sidebar}' | awk '$2==1{print $1}')
 if [ -n "$existing" ]; then tmux kill-pane -t "$existing"; exit; fi
-id=$(tmux split-window -hbd -l "$(tp-sidebar-width)" -P -F '#{pane_id}' tp-sidebar)
+# Ignore USR1 before exec so a concurrent tp-sidebar-fit pkill -USR1 cannot kill Python during startup.
+id=$(tmux split-window -hbd -l "$(tp-sidebar-width)" -P -F '#{pane_id}' 'trap "" USR1; exec tp-sidebar')
 tmux set-option -p -t "$id" @sidebar 1
