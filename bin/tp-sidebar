@@ -155,7 +155,7 @@ def _fetch_pr(repo, branch):
             [
                 gh, "pr", "list", "--repo", repo, "--head", branch,
                 "--state", "all", "--limit", "5",
-                "--json", "number,state,isDraft,reviewDecision,url,statusCheckRollup",
+                "--json", "number,state,isDraft,reviewDecision,url,statusCheckRollup,reviews,commits,mergeStateStatus",
             ],
             capture_output=True, text=True, timeout=10,
         )
@@ -175,11 +175,25 @@ def _fetch_pr(repo, branch):
         chosen = next((p for p in prs if p.get("state") == "MERGED"), None)
     if not chosen:
         return True, None
+    review = chosen.get("reviewDecision") or ""
+    merge_state = (chosen.get("mergeStateStatus") or "").upper()
+    if review == "APPROVED":
+        commits = chosen.get("commits") or []
+        approved_at = [
+            rv.get("submittedAt") or ""
+            for rv in (chosen.get("reviews") or [])
+            if rv.get("state") == "APPROVED"
+        ]
+        last_commit_at = commits[-1].get("committedDate") or "" if commits else ""
+        stale = bool(last_commit_at and approved_at and max(approved_at) < last_commit_at)
+        if stale or merge_state in ("BLOCKED", "DIRTY"):
+            review = "REVIEW_REQUIRED"
     return True, {
         "number": chosen["number"],
         "state": chosen["state"],
         "isDraft": bool(chosen.get("isDraft")),
-        "reviewDecision": chosen.get("reviewDecision") or "",
+        "reviewDecision": review,
+        "mergeState": merge_state,
         "checks": _summarize_checks(chosen.get("statusCheckRollup") or []),
         "url": chosen.get("url") or "",
     }
@@ -265,8 +279,11 @@ def format_pr(pr):
         return f"{num} draft{suffix}", RED if suffix else DIM
     checks = pr.get("checks", "")
     review = pr.get("reviewDecision", "")
+    merge_state = pr.get("mergeState", "")
     if checks == "fail":
         return f"{num} ✗ CI", RED
+    if merge_state == "DIRTY":
+        return f"{num} ✗ conflict", RED
     if review == "CHANGES_REQUESTED":
         return f"{num} ✗ changes", RED
     if checks == "pending":
